@@ -40,8 +40,8 @@ public sealed class Briefer(Settings settings, Db db, IClock clock)
 
     public Scene Mission(Plan plan, List<Issue> issues, string? hello = null)
     {
-        var now = clock.Now; var r = Routine.From(settings); var day = now.LocalDateTime.Date;
-        var parts = new List<Part> { new Headline(hello ?? $"{Hello(now)}.", now.LocalDateTime.ToString("dddd, d MMMM", System.Globalization.CultureInfo.InvariantCulture)) };
+        var now = clock.Now; var r = Routine.From(settings); var day = r.Wall(now).Date;
+        var parts = new List<Part> { new Headline(hello ?? $"{Hello(now)}.", r.Wall(now).ToString("dddd, d MMMM", System.Globalization.CultureInfo.InvariantCulture)) };
         var blocks = plan.On(day).ToList();
         var items = new List<AgendaItem>();
         foreach (var i in issues.Where(i => i.Severity != Severity.Info).Take(2)) items.Add(new(i.What, i.Critical is { } c && c > now ? "by " + (c.LocalDateTime.Date == day ? Phrase.Clock(c) : Phrase.Day(c, now)) : "now", i.Recommend, "warn"));

@@ -10,7 +10,8 @@ using Itachi.Core.Store;
 
 namespace Itachi.Service;
 
-public sealed record Tool(string Name, string What, object Parameters, Func<JsonElement, CancellationToken, Task<string>> Run, Func<bool>? Ready = null);
+/// <param name="Private">Its result is the owner's private material. A non-private mind is never offered it and never receives its result.</param>
+public sealed record Tool(string Name, string What, object Parameters, Func<JsonElement, CancellationToken, Task<string>> Run, Func<bool>? Ready = null, bool Private = false);
 public sealed record Thought(string Text, int Steps, double Ms, string Provider, bool Deep, bool Tainted);
 
 /// <summary>A place that can think. Everything above this line is the same whichever one answers.</summary>
@@ -121,8 +122,11 @@ public sealed partial class Cortex(IEnumerable<IMind> minds, Settings settings, 
         var w = Stopwatch.StartNew(); Exception? last = null;
         foreach (var m in Order(privateOnly))
         {
+            // Private tools are decided before the loop, not by what a tool sets while running: a non-private mind is
+            // never offered them, so their results can never reach it on a later turn.
+            var offered = m.Private ? tools : tools.Where(t => !Tools.IsPrivate(t)).ToList();
             var msgs = new JsonArray { new JsonObject { ["role"] = "system", ["content"] = system } }; foreach (var (r, t) in talk) msgs.Add(new JsonObject { ["role"] = r, ["content"] = t });
-            var specs = new JsonArray(); foreach (var t in tools) specs.Add(new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = t.Name, ["description"] = t.What, ["parameters"] = JsonSerializer.SerializeToNode(t.Parameters, Json.Options) } });
+            var specs = new JsonArray(); foreach (var t in offered) specs.Add(new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = t.Name, ["description"] = t.What, ["parameters"] = JsonSerializer.SerializeToNode(t.Parameters, Json.Options) } });
             var steps = 0; var leaks = 0; var tainted = false; var acted = false; var seen = new Dictionary<string, int>();
             try
             {
@@ -140,8 +144,8 @@ public sealed partial class Cortex(IEnumerable<IMind> minds, Settings settings, 
                     foreach (var call in calls.EnumerateArray())
                     {
                         var f = call.GetProperty("function"); var name = f.Str("name") ?? ""; var raw = f.Str("arguments") ?? "{}"; steps++; string result;
-                        var tool = tools.FirstOrDefault(t => t.Name == name); var sig = name + raw; seen[sig] = seen.GetValueOrDefault(sig) + 1;
-                        if (tool == null) result = "There is no such tool.";
+                        var tool = offered.FirstOrDefault(t => t.Name == name); var sig = name + raw; seen[sig] = seen.GetValueOrDefault(sig) + 1;
+                        if (tool == null) result = !m.Private && tools.Any(t => t.Name == name && Tools.IsPrivate(t)) ? "That tool reads the owner's private material, so it isn't available to an online model. Answer without it, or say it needs the model on this PC." : "There is no such tool.";
                         else if (seen[sig] > 2) result = "You already did exactly this twice. Use what you have or explain what is missing.";
                         else
                         {

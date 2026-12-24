@@ -114,7 +114,8 @@ public class SightTests : IDisposable
     [Fact] public void The_owners_own_words_are_enough_and_never_more_than_the_owner_set()
     {
         Decision D(bool named, bool tainted = true, string cap = "input.act") => k.Guardian.Evaluate(new(cap, new { app = "Google Chrome", press = "OPEN Skydive" }, Origin.Model, "spoken", "Press", tainted, named));
-        Assert.Equal(Verdict.Allow, D(true).Verdict); Assert.Equal(Verdict.Ask, D(false).Verdict); Assert.Equal(Verdict.Allow, D(true, cap: "window.close").Verdict); Assert.Equal(Verdict.Ask, D(false, cap: "window.close").Verdict); Assert.Equal(Verdict.Ask, D(true, cap: "mail.send").Verdict); Assert.Equal(Verdict.Allow, D(false, cap: "view.scroll").Verdict);
+        Assert.Equal(Verdict.Ask, D(true).Verdict); Assert.Equal(Verdict.Ask, D(false).Verdict); Assert.Equal(Verdict.Ask, D(true, cap: "window.close").Verdict); // Balanced asks before pressing or closing, even in the owner's words
+        k.Settings.Set("autonomy", "autonomous", Origin.Owner); Assert.Equal(Verdict.Allow, D(true).Verdict); Assert.Equal(Verdict.Allow, D(true, cap: "window.close").Verdict); Assert.Equal(Verdict.Ask, D(false).Verdict); Assert.Equal(Verdict.Ask, D(true, cap: "mail.send").Verdict); Assert.Equal(Verdict.Allow, D(false, cap: "view.scroll").Verdict);
         k.Guardian.SetGrant("input.act", "google chrome", "never", Origin.Owner); Assert.Equal(Verdict.Deny, D(true).Verdict); k.Guardian.EmergencyStop("test"); Assert.Equal(Verdict.Deny, D(true, cap: "view.scroll").Verdict);
     }
 

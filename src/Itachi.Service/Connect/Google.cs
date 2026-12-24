@@ -141,11 +141,25 @@ public sealed class Sheets(Kernel k, GoogleAccount g) : Connector(k)
             var made = await g.Call(Id, Name, HttpMethod.Post, "sheets.googleapis.com", "/v4/spreadsheets", new { properties = new { title = "ITACHI sponsorships" }, sheets = new[] { new { properties = new { title = "Sponsorships" } } } }, c);
             id = made.Str("spreadsheetId") ?? throw new InvalidDataException("No sheet was created."); K.Settings.Set("sheets.id", id, Origin.Owner);
         }
-        var deals = K.Work.Deals(false); var rows = new List<object?[]> { new object?[] { "Brand", "Status", "Confirmed", "Deliverables", "Deadline", "Amount", "Currency", "Updated" } };
-        foreach (var d in deals) rows.Add([K.Memory.ById(d.Brand)?.Name ?? "", d.Status, d.Certainty == Certainty.Confirmed ? "yes" : "no", string.Join("; ", d.Deliverables), d.Deadline?.LocalDateTime.ToString("yyyy-MM-dd") ?? "", d.Amount, d.Currency ?? "", d.Updated.LocalDateTime.ToString("yyyy-MM-dd HH:mm")]);
+        var deals = K.Work.Deals(false); var payments = K.Work.Payments(false);
+        // Payment columns are appended after the original eight, so an existing sheet keeps its layout.
+        var rows = new List<object?[]> { new object?[] { "Brand", "Status", "Confirmed", "Deliverables", "Deadline", "Amount", "Currency", "Updated", "Expected amount", "Payment currency", "Payment due", "Payment status" } };
+        foreach (var d in deals)
+        {
+            var pay = payments.Where(x => x.Deal == d.Id).OrderBy(x => x.Status == "received").ThenBy(x => x.Due).FirstOrDefault();
+            rows.Add([K.Memory.ById(d.Brand)?.Name ?? "", d.Status, d.Certainty == Certainty.Confirmed ? "yes" : "no", string.Join("; ", d.Deliverables), d.Deadline?.LocalDateTime.ToString("yyyy-MM-dd") ?? "", d.Amount, d.Currency ?? "", d.Updated.LocalDateTime.ToString("yyyy-MM-dd HH:mm"),
+                pay?.Amount, pay?.Currency ?? "", pay?.Due?.LocalDateTime.ToString("yyyy-MM-dd") ?? "", pay?.Status ?? ""]);
+        }
         // RAW keeps text from a stranger's mail as text; it can never become a formula.
         await g.Call(Id, Name, HttpMethod.Put, "sheets.googleapis.com", $"/v4/spreadsheets/{Uri.EscapeDataString(id)}/values/Sponsorships!A1?valueInputOption=RAW", new { range = "Sponsorships!A1", majorDimension = "ROWS", values = rows }, c);
-        return $"{deals.Count} sponsorships written.";
+        // When the deal count shrinks, yesterday's rows below the new range must not linger as if they were current.
+        var clear = $"Sponsorships!A{rows.Count + 1}:L{rows.Count + 1000}";
+        await g.Call(Id, Name, HttpMethod.Post, "sheets.googleapis.com", $"/v4/spreadsheets/{Uri.EscapeDataString(id)}/values/{clear}:clear", new { }, c);
+        // Read it back: written is not the same as verified.
+        var back = await g.Call(Id, Name, HttpMethod.Get, "sheets.googleapis.com", $"/v4/spreadsheets/{Uri.EscapeDataString(id)}/values/Sponsorships!A1:L{rows.Count}", null, c);
+        var seen = back.TryGetProperty("values", out var values) ? values.GetArrayLength() : 0;
+        if (seen != rows.Count) throw new InvalidDataException($"The sponsorship sheet read back {seen} rows, not {rows.Count}.");
+        return $"{deals.Count} sponsorships written and read back.";
     }
 }
 
@@ -165,8 +179,11 @@ public sealed class YouTube(Kernel k, GoogleAccount g) : Connector(k), IGivesToo
         var gaps = v.Zip(v.Skip(1), (a, b) => (a.At - b.At).TotalDays).Order().ToList(); var pace = gaps.Count >= 3 ? gaps[gaps.Count / 2] : (double?)null; var e = K.Memory.Entity("channel", name);
         K.Memory.Learn(e.Id, "subscribers", st.Str("subscriberCount") ?? "hidden", Certainty.Confirmed, 1, Origin.External, "youtube", K.Clock.Now.AddDays(7));
         if (pace is { } p) K.Memory.Learn(e.Id, "upload rhythm", $"one video every {p:0.#} days", Certainty.Confirmed, .9, Origin.External, "youtube", K.Clock.Now.AddDays(30));
-        // Seeing the video live is the proof that it was published.
-        foreach (var t in K.Work.All().Where(t => t.Stage == "scheduled" && t.Project != null)) if (v.Any(x => x.Public && Memory.Norm(x.Title) == Memory.Norm(K.Memory.ById(t.Project)!.Name))) K.Work.Set(t.Id, Status.Done);
+        // Seeing the video live is the proof that it was published. Finishing the published task and ensuring the
+        // analysis task exists is idempotent, so every sync may safely repeat it.
+        var projects = K.Work.All(false).Where(t => t.Stage is "scheduled" or "published" && t.Project != null).Select(t => t.Project!).Distinct().ToList();
+        foreach (var project in projects)
+            if (v.FirstOrDefault(x => x.Public && Memory.Norm(x.Title) == Memory.Norm(K.Memory.ById(project)?.Name ?? "")) is { Title: not null } live) K.Work.MarkPublished(project, live.At);
         _now = $"{name}: {st.Str("subscriberCount")} subscribers, {st.Str("viewCount")} views in total, {st.Str("videoCount")} videos.\n" + string.Join("\n", v.Select(x => $"{x.At.LocalDateTime:d MMM} | {x.Views:N0} views | {x.Title}"));
         return $"{name}: {v.Count} recent videos{(pace is { } q ? $", about one every {q:0.#} days" : "")}.";
     }

@@ -33,7 +33,10 @@ public sealed class Gmail(Kernel k, GoogleAccount g) : Connector(k), IGivesTools
             if (Seen("gmail:" + id)) continue; if (!K.Cortex.Available(true)) { left++; continue; }
             var m = await Read(id, c); var r = m.Mine ? Outgoing(m) : await Judge(m, c); read++; if (r != "other") found++; Note("gmail:" + id, "mail", m.At, r);
         }
-        return left > 0 ? $"{left} messages are waiting for the local model, which is paused." : read == 0 ? "Up to date." : $"Read {read} new business messages; {found} about sponsorships.";
+        // Mail can propose a deal, even at payment stage; only the owner confirms it, and only then is money expected.
+        var waiting = K.Work.Deals().Where(d => d.Certainty == Certainty.Proposed && d.Status is "agreed" or "approved" or "payment").Select(d => K.Memory.ById(d.Brand)?.Name).OfType<string>().Distinct().ToList();
+        var note = waiting.Count > 0 ? $" {string.Join(", ", waiting)} {(waiting.Count == 1 ? "needs" : "need")} your confirmation before I record any payment." : "";
+        return (left > 0 ? $"{left} messages are waiting for the local model, which is paused." : read == 0 ? "Up to date." : $"Read {read} new business messages; {found} about sponsorships.") + note;
     }
 
     public async Task<Letter> Read(string id, CancellationToken c)
@@ -91,7 +94,7 @@ public sealed class Gmail(Kernel k, GoogleAccount g) : Connector(k), IGivesTools
         Deal? deal = null;
         await K.Guardian.Run(new("deal.write", new { brand, stage, due, sum }, Origin.System, "mail", "Keep sponsorships up to date"), $"Update {brand}", _ => { deal = K.Work.SaveDeal(brand, stage, items, due, sum, cur, Certainty.Proposed, "gmail:" + m.Id, m.At); return Task.FromResult(new Outcome(true, "Saved.", true)); });
         if (deal == null) return "other"; Note($"thread:{m.Thread}:{deal.Id}", "thread", m.At, null);
-        K.Events.Publish("deal.mail", new { brand, stage, deadline = due, amount = sum, currency = cur, asksReply = e.Bool("asks_reply") }, Origin.External, "gmail:" + m.Id); return "deal:" + brand;
+        K.Events.Publish("deal.mail", new { brand, stage, deadline = due, amount = sum, currency = cur, asksReply = e.Bool("asks_reply"), needsConfirmation = deal.Certainty == Certainty.Proposed && stage is "agreed" or "approved" or "payment" }, Origin.External, "gmail:" + m.Id); return "deal:" + brand;
     }
     static string Flat(string s) => Regex.Replace(s, @"\s+", " ").Trim().ToLowerInvariant();
     static bool Has(Letter m, string q) => Flat(q).Length > 0 && Flat(m.From + " " + m.Subject + " " + m.Text).Contains(Flat(q));

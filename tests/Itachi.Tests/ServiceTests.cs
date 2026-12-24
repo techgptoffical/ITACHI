@@ -12,10 +12,10 @@ namespace Itachi.Tests;
 /// <summary>A model that says exactly what a test tells it to, including the worst things a hijacked model could try.</summary>
 sealed class Scripted(string id, bool isPrivate = true) : IMind
 {
-    public readonly Queue<Func<JsonArray, string>> Turns = new(); public readonly List<string> Saw = []; public int Calls; public bool Fails, LastDeep; public string Id => id; public bool Private => isPrivate; public bool Available { get; set; } = true;
+    public readonly Queue<Func<JsonArray, string>> Turns = new(); public readonly List<string> Saw = []; public readonly List<string> Offered = []; public int Calls; public bool Fails, LastDeep; public string Id => id; public bool Private => isPrivate; public bool Available { get; set; } = true;
     public Scripted Say(string text) { Turns.Enqueue(_ => Json.Write(new { choices = new[] { new { message = new { content = text } } }, usage = new { prompt_tokens = 1, completion_tokens = 1 } })); return this; }
     public Scripted Use(string tool, object args) { Turns.Enqueue(_ => Json.Write(new { choices = new[] { new { message = new { content = "", tool_calls = new[] { new { id = "c" + Calls, type = "function", function = new { name = tool, arguments = Json.Write(args) } } } } } }, usage = new { prompt_tokens = 1, completion_tokens = 1 } })); return this; }
-    public Task<JsonElement> Chat(JsonArray m, JsonArray? tools, bool deep, int max, JsonNode? schema, CancellationToken c) { Calls++; LastDeep = deep; Saw.Add(m.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })); if (Fails) throw new HttpRequestException("down"); return Task.FromResult(Json.Read<JsonElement>(Turns.Dequeue()(m))); }
+    public Task<JsonElement> Chat(JsonArray m, JsonArray? tools, bool deep, int max, JsonNode? schema, CancellationToken c) { Calls++; LastDeep = deep; Offered.Clear(); if (tools != null) foreach (var t in tools) Offered.Add(t!["function"]!["name"]!.GetValue<string>()); Saw.Add(m.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })); if (Fails) throw new HttpRequestException("down"); return Task.FromResult(Json.Read<JsonElement>(Turns.Dequeue()(m))); }
 }
 
 public class ServiceTests : IDisposable

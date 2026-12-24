@@ -3,6 +3,7 @@ using Itachi.Core;
 using Itachi.Core.Guardian;
 using Itachi.Core.Mind;
 using Itachi.Core.Planning;
+using Itachi.Core.Store;
 using Itachi.Hands;
 
 namespace Itachi.Service;
@@ -12,12 +13,22 @@ public static class Tools
 {
     static object Obj(object props, params string[] required) => new { type = "object", properties = props, required };
     static object S(string d) => new { type = "string", description = d };
-    static readonly HashSet<string> Strangers = ["web_read", "news_search", "mail_search", "mail_read", "screen_look", "github_search", "github_mine", "drive_search", "videos_latest", "calendar_read", "channel_read", "chat_search", "chat_read"];
+    static readonly HashSet<string> Strangers = ["web_read", "news_search", "mail_search", "mail_read", "screen_look", "github_search", "github_mine", "drive_search", "videos_latest", "calendar_read", "channel_read", "chat_search", "chat_read", "deal_confirm", "deal_link", "payment_expect", "payment_received"];
     public static bool Outside(string tool) => Strangers.Contains(tool);
+
+    /// <summary>
+    /// Tools whose arguments or results are the owner's private material: plan and tasks, memory, mail, earlier chats,
+    /// the screen, their files, and every connected-account tool. A non-private mind is never offered these.
+    /// </summary>
+    static readonly HashSet<string> PrivateNames = ["plan_read", "task_add", "task_set", "video_plan", "remind", "memory_search", "memory_save", "screen_look", "file_find", "file_open", "mail_search", "mail_read", "mail_draft", "calendar_read", "drive_search", "channel_read", "github_mine", "chat_search", "chat_read", "deal_confirm", "deal_link", "payment_expect", "payment_received"];
+    public static bool IsPrivate(Tool tool) => tool.Private || PrivateNames.Contains(tool.Name);
+    public static bool IsPrivateName(string name) => PrivateNames.Contains(name);
+    /// <summary>What a non-private mind (cloud, Gemini Live) may be offered: private tools only when the owner trusted it with private things.</summary>
+    public static List<Tool> Offered(IEnumerable<Tool> tools, bool privateAllowed) => privateAllowed ? [.. tools] : [.. tools.Where(t => !IsPrivate(t))];
     public static string Doing(string tool) => tool switch
     {
         "web_read" => "Reading a page", "news_search" => "Checking the news", "look_up" => "Looking it up", "github_search" => "Searching GitHub", "app_open" => "Opening an app", "page_open" => "Opening a page", "press" => "Pressing it", "type_text" => "Typing", "screen_look" => "Looking at the screen", "scroll" => "Scrolling", "plan_read" => "Checking your plan", "task_add" or "task_set" => "Updating your tasks",
-        "memory_search" => "Remembering", "memory_save" => "Saving that", "mail_search" or "mail_read" => "Reading your mail", "mail_draft" => "Writing a draft", "calendar_read" => "Checking your calendar", "chat_search" or "chat_read" => "Looking through earlier conversations", "show" => "Putting it on screen", "videos_latest" => "Checking the channel", "media" => "Using the player", "volume" => "Changing the volume", "window" => "Arranging windows", "file_find" => "Looking for the file", "file_open" => "Opening a file", "remind" => "Setting a reminder", "weather" => "Checking the weather", "video_plan" => "Planning the video", _ => "Working on it",
+        "memory_search" => "Remembering", "memory_save" => "Saving that", "mail_search" or "mail_read" => "Reading your mail", "mail_draft" => "Writing a draft", "calendar_read" => "Checking your calendar", "chat_search" or "chat_read" => "Looking through earlier conversations", "show" => "Putting it on screen", "videos_latest" => "Checking the channel", "media" => "Using the player", "volume" => "Changing the volume", "window" => "Arranging windows", "file_find" => "Looking for the file", "file_open" => "Opening a file", "remind" => "Setting a reminder", "weather" => "Checking the weather", "video_plan" => "Planning the video", "deal_confirm" => "Confirming the sponsorship", "deal_link" => "Linking the sponsorship", "payment_expect" or "payment_received" => "Updating payments", _ => "Working on it",
     };
 
     /// <summary>Tools that do something to a window, so they are judged by what the owner said.</summary>
@@ -75,7 +86,39 @@ public static class Tools
                 var t = k.Work.Find(Need(e, "task")) ?? throw new ArgumentException("No task matches that."); var d = Date(e.Str("due")); var was = t.Status;
                 return Act("task.write", new { t.Id, status = e.Str("status"), due = d }, $"Update “{t.Title}”", _ => { if (d != null) k.Work.Move(t.Id, d); if (e.Str("status") is { } s) k.Work.Set(t.Id, Enum.Parse<Status>(s, true)); return Task.FromResult(new Outcome(true, $"Updated “{t.Title}”.", true)); }, c, () => { k.Work.Set(t.Id, was); if (d != null) k.Work.Move(t.Id, t.Due); return Task.FromResult(new Outcome(true, "")); });
             }),
-            new("video_plan", "Start a new video project with its full production pipeline.", Obj(new { title = S("working title"), upload = S("upload date") }, "title"), (e, c) => { var t = Need(e, "title"); var d = Date(e.Str("upload")) ?? k.Clock.Now.AddDays(k.Settings.Number("cadence.days", 3)); return Act("task.write", new { video = t, upload = d }, $"Plan “{t}”", _ => { var (v, ts) = k.Work.StartVideo(t, d, source: "itachi", certainty: Certainty.Proposed); return Task.FromResult(new Outcome(true, $"Planned “{v.Name}” with {ts.Count} steps for {Phrase.Day(d, k.Clock.Now)}.", true)); }, c); }),
+            new("video_plan", "Start a new video project with its full production pipeline.", Obj(new { title = S("working title"), upload = S("upload date") }, "title"), (e, c) => { var t = Need(e, "title"); var d = Date(e.Str("upload")) ?? k.Clock.Now.AddDays(a.Cadence()); return Act("task.write", new { video = t, upload = d }, $"Plan “{t}”", _ => { var (v, ts) = k.Work.StartVideo(t, d, source: "itachi", certainty: Certainty.Proposed); return Task.FromResult(new Outcome(true, $"Planned “{v.Name}” with {ts.Count} steps for {Phrase.Day(d, k.Clock.Now)}.", true)); }, c); }),
+            new("deal_confirm", "Confirm a proposed sponsorship deal, only when the owner explicitly said to confirm it. This always waits for the owner's approval on the exact terms.", Obj(new { brand = S("the sponsor brand") }, "brand"), (e, c) =>
+            {
+                run.Private = true; var brand = Need(e, "brand");
+                var hits = k.Work.Deals(false).Where(d => d.Status is not ("closed" or "declined") && Memory.Norm(k.Memory.ById(d.Brand)?.Name ?? "").Contains(Memory.Norm(brand))).ToList();
+                if (hits.Count != 1) return Task.FromResult(hits.Count == 0 ? $"No sponsorship is recorded for “{brand}”." : $"{brand} has {hits.Count} deals. Ask the owner which one, by amount or deadline.");
+                var d = hits[0];
+                return Act("deal.accept", new { deal = d.Id, brand, d.Amount, d.Currency, d.Status }, $"Confirm the {brand} sponsorship", _ => { var saved = k.Work.ConfirmDeal(d.Id, Origin.Owner); var pay = k.Work.Payments().FirstOrDefault(x => x.Deal == d.Id); return Task.FromResult(new Outcome(true, $"{brand} is confirmed{(pay != null ? $"; expected {Phrase.Money(pay.Amount, pay.Currency)}" : "")}.", saved.Certainty == Certainty.Confirmed)); }, c);
+            }),
+            new("deal_link", "Link a sponsorship deal to a video project the owner named.", Obj(new { brand = S("the sponsor brand"), video = S("the video project title") }, "brand", "video"), (e, c) =>
+            {
+                run.Private = true; var brand = Need(e, "brand"); var title = Need(e, "video");
+                var d = k.Work.Deals(false).FirstOrDefault(x => x.Status is not ("closed" or "declined") && Memory.Norm(k.Memory.ById(x.Brand)?.Name ?? "").Contains(Memory.Norm(brand)));
+                var v = k.Memory.Entities("video").FirstOrDefault(x => Memory.Norm(x.Name).Contains(Memory.Norm(title)));
+                if (d == null) return Task.FromResult($"No sponsorship is recorded for “{brand}”.");
+                if (v == null) return Task.FromResult($"No video project is called “{title}”. Ask the owner to plan it first.");
+                return Act("deal.write", new { deal = d.Id, brand, video = v.Name }, $"Link {brand} to “{v.Name}”", _ => { var saved = k.Work.LinkDeal(d.Id, v.Id); return Task.FromResult(new Outcome(true, $"{brand} is linked to “{v.Name}”.", saved.Project == v.Id)); }, c);
+            }),
+            new("payment_expect", "Record an expected sponsorship payment the owner stated: amount, currency and due date.", Obj(new { brand = S("the sponsor brand"), amount = new { type = "number" }, currency = S("three-letter currency, e.g. INR"), due = S("when it is due") }, "brand", "amount", "currency"), (e, c) =>
+            {
+                run.Private = true; var brand = Need(e, "brand"); var amount = e.Num("amount") ?? throw new ArgumentException("“amount” is required."); var currency = Need(e, "currency"); var due = Date(e.Str("due"));
+                var d = k.Work.Deals(false).FirstOrDefault(x => x.Status is not ("closed" or "declined") && Memory.Norm(k.Memory.ById(x.Brand)?.Name ?? "").Contains(Memory.Norm(brand)));
+                if (d == null) return Task.FromResult($"No sponsorship is recorded for “{brand}”.");
+                return Act("payment.write", new { deal = d.Id, brand, amount, currency, due }, $"Expect {Phrase.Money(amount, currency)} from {brand}", _ => { var pay = k.Work.Expect(d.Id, amount, currency, due); return Task.FromResult(new Outcome(true, $"Noted: {Phrase.Money(pay.Amount, pay.Currency)} from {brand}.", true)); }, c);
+            }),
+            new("payment_received", "Mark a sponsorship payment received, only with evidence the owner gave, such as a bank mail or statement line. Never invent evidence.", Obj(new { brand = S("the sponsor brand"), evidence = S("the proof, in the owner's words") }, "brand", "evidence"), (e, c) =>
+            {
+                run.Private = true; var brand = Need(e, "brand"); var evidence = Need(e, "evidence");
+                var d = k.Work.Deals(false).FirstOrDefault(x => Memory.Norm(k.Memory.ById(x.Brand)?.Name ?? "").Contains(Memory.Norm(brand)));
+                var pay = d == null ? null : k.Work.Payments().Where(x => x.Deal == d.Id).OrderBy(x => x.Due).FirstOrDefault();
+                if (pay == null) return Task.FromResult($"No expected payment from {brand} is recorded.");
+                return Act("payment.write", new { payment = pay.Id, brand, pay.Amount, pay.Currency, evidence }, $"Mark {brand}'s {Phrase.Money(pay.Amount, pay.Currency)} received", _ => { var done = k.Work.Received(pay.Id, evidence); return Task.FromResult(new Outcome(true, $"Marked received: {Phrase.Money(done.Amount, done.Currency)} from {brand}.", done.Status == "received")); }, c);
+            }),
             new("memory_search", "Search what the owner has told you or what you have learned.", Obj(new { query = S("a few words") }, "query"), (e, _) => { run.Private = true; var f = k.Memory.Search(Need(e, "query")); return Task.FromResult(f.Count == 0 ? "Nothing saved about that." : string.Join("\n", f.Select(x => $"{x.Entity.Name} | {x.Fact.Key}: {x.Fact.Value} ({x.Fact.Certainty}, from {x.Fact.Source})"))); }),
             new("memory_save", "Save a lasting fact the owner stated. Never save secrets.", Obj(new { about = S("who or what"), key = S("attribute"), value = S("value") }, "about", "key", "value"), (e, c) =>
             {
@@ -158,7 +201,7 @@ public static class Tools
             }),
         };
         // Connected accounts add their own tools; without a connection they simply don't exist.
-        list.AddRange(k.MoreTools.Where(t => t.Ready?.Invoke() != false).Select(t => t with { Run = async (e, c) => { run.Private = true; var r = await t.Run(e, c); return Outside(t.Name) ? Wrap(t.Name, r) : r; } }));
+        list.AddRange(k.MoreTools.Where(t => t.Ready?.Invoke() != false).Select(t => t with { Private = true, Run = async (e, c) => { run.Private = true; var r = await t.Run(e, c); return Outside(t.Name) ? Wrap(t.Name, r) : r; } }));
         return list;
     }
 }

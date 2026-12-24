@@ -67,7 +67,7 @@ public class DailyTests : IDisposable
     [Fact] public async Task Shutting_down_always_asks_first_whatever_was_allowed_before()
     {
         Assert.False(Itachi.Hands.HandsService.PowerArmed); Assert.False(Itachi.Hands.HandsService.Power("/?", "").Ok); Assert.False(Itachi.Hands.HandsService.Sleep().Ok); Assert.False(Itachi.Hands.HandsService.Lock().Ok); // nothing below can reach the real PC
-        Assert.Throws<ArgumentException>(() => k.Guardian.SetGrant("power.off", "*", "always", Origin.Owner)); k.Settings.Set("autonomy", "high", Origin.Owner);
+        Assert.Throws<ArgumentException>(() => k.Guardian.SetGrant("power.off", "*", "always", Origin.Owner)); k.Settings.Set("autonomy", "autonomous", Origin.Owner);
         {
             foreach (var q in new[] { "shut down the pc", "restart the computer", "put the pc to sleep" }) { var r = await Ask(q); Assert.True(r.Approval != null, q + " → " + r.Text); await Ask("no"); }
         }

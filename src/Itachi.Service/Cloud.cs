@@ -25,6 +25,32 @@ public sealed record Provider(string Id, string Name, string Base, string KeyPag
     public string Secret => Id == "gemini" ? "gemini" : "ai." + Id;
 }
 
+/// <summary>
+/// Whether a provider/model may charge the owner, and whether the owner's monthly budget allows one more paid request.
+/// Gemini and Groq are treated as free-tier (the owner is warned to use a key without billing); OpenRouter models ending
+/// in ":free" and a custom server on this PC are free; everything else is paid. The per-request figure is an estimate the
+/// owner sets, not the service's actual billing, which ITACHI cannot see.
+/// </summary>
+public static class Spending
+{
+    public static bool Paid(string provider, string? model, string? url) => provider switch
+    {
+        "openai" or "anthropic" => true,
+        "openrouter" => !(model ?? "").EndsWith(":free", StringComparison.OrdinalIgnoreCase),
+        "custom" => !(Uri.TryCreate(url, UriKind.Absolute, out var u) && u.IsLoopback),
+        _ => false, // gemini, groq and anything unknown with a free tier; local never reaches here
+    };
+
+    /// <summary>Null when the request may go ahead; otherwise the honest reason it may not.</summary>
+    public static string? Refusal(string provider, string? model, string? url, double budget, double estimate, Func<double, bool> maySpend, string currency = "INR")
+    {
+        if (!Paid(provider, model, url)) return null;
+        var name = Provider.Of(provider)?.Name ?? provider;
+        if (budget <= 0) return $"{name} is a paid service, and your monthly budget for paid AI (budget.month in Settings, AI) is 0 {currency}, so paid services stay off. Raise that budget if you want to use it, or choose a free or local model.";
+        return maySpend(estimate) ? null : $"{name} is a paid service, and one more request at your estimated {estimate:0.##} {currency} would pass your monthly budget of {budget:0.##} {currency} (budget.month in Settings, AI), so I didn't ask it.";
+    }
+}
+
 /// <summary>The online AI the owner chose, used only with their key and only while they allow cloud thinking.</summary>
 public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage) : IMind
 {
@@ -41,7 +67,10 @@ public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage) :
     public string Model(Provider p) => settings.Get("cloud.model." + p.Id) is { Length: > 0 } m ? m : p.Id == "gemini" ? settings.Get("gemini.model", "gemini-flash-latest") : "";
     public bool Ready(Provider p) => Base(p).Length > 0 && (p.Id == "custom" || secrets.Has(p.Secret)) && Model(p).Length > 0;
     long Today => Provider.All.Sum(p => usage.Requests(p.Id));
-    public bool Available => settings.Flag("mind.cloud") && Ready(Chosen) && DateTime.UtcNow > _rest && Today < settings.Number("cloud.day", settings.Number("gemini.day", 200));
+    /// <summary>The owner's estimated cost of one paid request, in budget.currency. An estimate, not actual billing.</summary>
+    double Estimate => Math.Max(0, settings.Number("budget.per_request", 1));
+    string? Refusal(Provider p) => Spending.Refusal(p.Id, Model(p), Base(p), settings.Number("budget.month", 0), Estimate, usage.MaySpend, settings.Get("budget.currency", "INR"));
+    public bool Available => settings.Flag("mind.cloud") && Ready(Chosen) && Refusal(Chosen) == null && DateTime.UtcNow > _rest && Today < settings.Number("cloud.day", settings.Number("gemini.day", 200));
 
     HttpRequestMessage Ask(Provider p, HttpMethod m, string path)
     {
@@ -57,6 +86,8 @@ public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage) :
     async Task<JsonElement> Chat(Provider p, JsonArray messages, JsonArray? tools, bool deep, int maxTokens, JsonNode? schema, bool must, CancellationToken c)
     {
         var model = Model(p); if (model.Length == 0) throw new InvalidOperationException($"No model is chosen for {p.Name}. Open settings, AI.");
+        using var probe = Ask(p, HttpMethod.Get, "/models"); // an unsafe address is refused before the budget gate, so a key is never masked by a money message
+        if (Refusal(p) is { } no) throw new InvalidOperationException(no); // paid work is gated here, the one road every request takes, so Cortex can fall back to a free or local mind
         // Services differ in which options they accept. What one refuses is left out from then on, for that model.
         for (int i = 0; ; i++)
         {
@@ -72,7 +103,7 @@ public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage) :
             if (r.IsSuccessStatusCode)
             {
                 var d = await r.Content.ReadFromJsonAsync<JsonElement>(c); if (!d.TryGetProperty("choices", out var ch) || ch.ValueKind != JsonValueKind.Array || ch.GetArrayLength() == 0) throw new HttpRequestException($"{p.Name} sent no answer."); var u = d.TryGetProperty("usage", out var x) ? x : default;
-                usage.Add(p.Id, (long)(u.Num("prompt_tokens") ?? 0), (long)(u.Num("completion_tokens") ?? 0)); return d;
+                usage.Add(p.Id, (long)(u.Num("prompt_tokens") ?? 0), (long)(u.Num("completion_tokens") ?? 0), Spending.Paid(p.Id, model, Base(p)) ? Estimate : 0); return d;
             }
             var why = await r.Content.ReadAsStringAsync(c); var refused = (int)r.StatusCode is 400 or 422 && i < 4 ? new[] { "reasoning_effort", "response_format", "tool_choice", "max_tokens" }.FirstOrDefault(o => body.ContainsKey(o) && (why.Contains(o) || o == "response_format" && why.Contains("schema"))) : null;
             if (refused != null) { lock (_without) _without.Add($"{p.Id}/{model}/{refused}"); continue; }

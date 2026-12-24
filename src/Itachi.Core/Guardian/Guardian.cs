@@ -27,6 +27,7 @@ public static class Capabilities
         new("media.pause", Risk.Reversible, "pause playback", Scoped: "app"), new("volume.set", Risk.Reversible, "change the volume"), new("file.open", Risk.Reversible, "open a file or folder"), new("screen.save", Risk.Reversible, "save a screenshot"), new("power.lock", Risk.Reversible, "lock the PC"), new("draft.write", Risk.Reversible, "prepare a draft"), new("media.process", Risk.Reversible, "make an edited copy of a video"),
         new("view.scroll", Risk.Reversible, "scroll a window", Scoped: "app"), new("input.act", Risk.Consequential, "click or type in an app", Scoped: "app"), new("window.close", Risk.Consequential, "close a window", Scoped: "app"), new("power.off", Risk.Consequential, "shut down, restart or sleep the PC", Confirm: true), new("tab.close", Risk.Consequential, "close a tab", Scoped: "host"), new("workflow.run", Risk.Consequential, "run a saved workflow", Scoped: "workflow"),
         new("calendar.write", Risk.Consequential, "change your calendar"), new("sheets.write", Risk.Consequential, "update a sheet"), new("files.write", Risk.Consequential, "create or move files"),
+        new("payment.write", Risk.Consequential, "record sponsorship payments"),
         new("mail.send", Risk.Irreversible, "send an email"), new("video.publish", Risk.Irreversible, "publish a video"), new("deal.accept", Risk.Irreversible, "accept a sponsorship"),
         new("money.spend", Risk.Irreversible, "spend money"), new("files.delete", Risk.Irreversible, "delete files"), new("data.share", Risk.Irreversible, "share private information"),
         new("command.run", Risk.Irreversible, "run a command"), new("software.install", Risk.Irreversible, "install software"),
@@ -84,13 +85,15 @@ public sealed class GuardianService(Db db, EventLog events, Settings settings, I
         if (grant == "never") return new(Verdict.Deny, "You've switched off my permission for this in settings.");
         if (cap.Risk == Risk.Irreversible) return new(Verdict.Ask, "This can't be undone, so it needs your approval every time.");
         if (cap.Confirm) return new(Verdict.Ask, "This interrupts everything you have open, so I always check first.");
+        // Observer only ever suggests: every non-read action asks, even on a direct owner command. The owner may approve that one action.
+        if (Mode == Autonomy.Observer) return new(Verdict.Ask, "I'm in observer mode, so I only suggest. Approve this one if you want it done.");
         // Set by code that compared the request with the owner's own words, never by a model. It covers one ordinary press, not anything weighty.
-        if (r.Named && cap.Id is ("input.act" or "window.close" or "tab.close") && r.Origin == Origin.Model && Mode != Autonomy.Observer) return new(Verdict.Allow, "You asked for this in your own words.");
+        // Only Autonomous takes the owner's words as the approval; Balanced asks unless a standing grant covers it (below).
+        if (r.Named && cap.Id is ("input.act" or "window.close" or "tab.close") && r.Origin == Origin.Model && Mode == Autonomy.Autonomous) return new(Verdict.Allow, "You asked for this in your own words.");
         // Once outside content has shaped the plan, standing permission isn't enough.
         if (r.Tainted && cap.Risk == Risk.Consequential) return new(Verdict.Ask, "This follows from something I read, so please check it first.");
-        if (Mode == Autonomy.Observer && r.Origin != Origin.Owner) return new(Verdict.Ask, "I'm in observer mode.");
-        if (cap.Risk == Risk.Reversible) return r.Origin == Origin.Owner || Mode != Autonomy.Observer ? new(Verdict.Allow, "Routine and reversible.") : new(Verdict.Ask, "I'm in observer mode.");
-        if (grant == "always" && Mode != Autonomy.Observer) return new(Verdict.Allow, "You gave standing permission for this.");
+        if (cap.Risk == Risk.Reversible) return new(Verdict.Allow, "Routine and reversible.");
+        if (grant == "always") return new(Verdict.Allow, "You gave standing permission for this.");
         // A direct command from the owner is the approval for that one step.
         if (r.Origin == Origin.Owner) return new(Verdict.Allow, "You asked for this directly.");
         return new(Verdict.Ask, "This changes something, so it needs your OK.");

@@ -150,5 +150,11 @@ static class Schema
         CREATE TABLE reminders(id TEXT PRIMARY KEY, at INTEGER NOT NULL, text TEXT NOT NULL, kind TEXT NOT NULL, lang TEXT NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL);
         CREATE INDEX ix_reminders_state ON reminders(state, at);
         """,
+        // Append-only sponsorship history: every status, certainty and amount change, with where it came from.
+        """
+        CREATE TABLE deal_history(id INTEGER PRIMARY KEY, deal TEXT NOT NULL REFERENCES deals(id) ON DELETE CASCADE, at INTEGER NOT NULL, status TEXT NOT NULL,
+          certainty TEXT NOT NULL, amount REAL, currency TEXT, source TEXT NOT NULL, note TEXT NOT NULL);
+        CREATE INDEX ix_deal_history_deal ON deal_history(deal, at);
+        """,
     ];
 }

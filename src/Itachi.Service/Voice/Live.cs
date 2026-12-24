@@ -90,7 +90,7 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
         }
         catch (OperationCanceledException) { }
         catch (Exception e) { why = new(Open ? e.Message : "The connection to Gemini dropped."); }
-        finally { usage.Add("gemini-live-audio", _bytesIn / 32000, _bytesOut / 48000); _bytesIn = _bytesOut = 0; ws.Dispose(); if (_ws == ws) _ws = null; if (!c.IsCancellationRequested) Closed?.Invoke(why ?? new("The session ended.")); }
+        finally { try { usage.Add("gemini-live-audio", _bytesIn / 32000, _bytesOut / 48000); } catch (Exception e) when (e is ObjectDisposedException or InvalidOperationException) { /* the core is already gone; counting must never crash the process */ } _bytesIn = _bytesOut = 0; ws.Dispose(); if (_ws == ws) _ws = null; if (!c.IsCancellationRequested) Closed?.Invoke(why ?? new("The session ended.")); }
     }
     /// <summary>The server has announced it will close; the next quiet moment is the time to reconnect.</summary>
     public bool Leaving => _leaving; public bool CanResume => memory.For(model) != null;

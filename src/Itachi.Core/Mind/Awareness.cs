@@ -124,7 +124,7 @@ public sealed class DisciplineKeeper(Settings settings, Attention attention, ICl
         if (_day != now.LocalDateTime.Date) { _day = now.LocalDateTime.Date; _dismissed = 0; _noticed = _told = null; }
         if (Mode == Discipline.Disabled || now < _snooze) return null;
         var routine = Routine.From(settings);
-        if (!routine.Working(now) || now.LocalDateTime.TimeOfDay < routine.Start.ToTimeSpan() + TimeSpan.FromMinutes(10)) return null;
+        if (!routine.Working(now) || routine.Wall(now).TimeOfDay < routine.Start.ToTimeSpan() + TimeSpan.FromMinutes(10)) return null;
         if (attention.Mode(p).Mode != Quiet.None) return null;
         if (p.Activity.Kind is not (Doing.Entertainment or Doing.Game) || p.Activity.Confidence < .8) { _noticed = _told = null; return null; }
         if (p.Lasted < TimeSpan.FromMinutes(3)) return null;

@@ -5,9 +5,11 @@
 | Kind of action | Examples | When you ask directly | When a model or ITACHI itself wants it |
 |---|---|---|---|
 | Read | your tasks, a public page | runs | runs |
-| Can be undone | add a task, open an app, pause a video, make an edited copy | runs | runs in Balanced and Autonomous, only suggests in Observer |
-| Has consequences | click or type in an app, close a window, change a calendar | runs | clicking, typing and closing run if your own words asked for them; the rest asks first, unless you allowed that app |
+| Can be undone | add a task, open an app, pause a video, make an edited copy | asks first in Observer; runs in Balanced and Autonomous | asks first in Observer; runs in Balanced and Autonomous |
+| Has consequences | click or type in an app, close a window or tab, change a calendar | asks first in Observer; runs in Balanced and Autonomous | asks first in Observer and Balanced, unless you gave standing permission for that app or site; in Autonomous, clicking, typing and closing also run when your own words asked for exactly that, and standing permission covers the rest |
 | Cannot be undone | send mail, publish, spend, delete | asks every time | asks every time |
+
+Observer only suggests: it asks before anything that changes something, even when you ask directly, and you may approve that one action. Standing permission never covers an irreversible action, a shutdown/restart/sleep, or a consequential action that follows from outside content ITACHI read.
 
 You can set each one to Always or Never in Settings, Permissions. Changing settings and granting permissions can only be done by you.
 
@@ -17,15 +19,15 @@ Not built at all, on purpose: sending email, accepting a sponsorship, publishing
 
 Mail, web pages, window contents, calendar entries and imported chats are marked as untrusted as soon as a model has read them. From then on in that request:
 
-- anything with consequences needs your approval, whatever your standing permissions say. The one exception is an ordinary press in the window in front that your own words asked for; buying, sending, deleting and the like still ask. See "Pressing without asking";
+- anything with consequences needs your approval, whatever your standing permissions say. The one exception, in Autonomous only, is an ordinary press in the window in front that your own words asked for; buying, sending, deleting and the like still ask. See "Pressing without asking";
 - pages can only be opened if you or a source gave the address exactly, so private text can't be smuggled out inside a made-up link;
 - facts are saved as "assumed", not confirmed.
 
-Mail is read only by a model on this PC, unless you turn on "Let the online AI see private things". Amounts, dates and brand names that are not literally in the message are discarded.
+Private tools — your plan and tasks, memory, mail, earlier chats, the screen, your files and connected accounts — are not offered to an online model at all, unless you turn on "Let the online AI see private things" or the server is on this PC. Amounts, dates and brand names that are not literally in the message are discarded.
 
 ## Pressing without asking
 
-Pressing, typing, and closing a window or tab go ahead without a question only when code, not the model, finds all of this true:
+In Autonomous, pressing, typing, and closing a window or tab go ahead without a question only when code, not the model, finds all of this true. In Balanced the same request asks first, unless you gave standing permission for that app or site; in Observer it always asks.
 
 1. Your own words from about the last 45 seconds ask for something to be opened, played, pressed or closed, and don't say "don't".
 2. What was found is ordinary. Labels that buy, pay, send, post, publish, upload, delete, install or transfer always wait for a yes. Lesser ones, such as allow, accept or sign out, go ahead only if you named them.
@@ -64,7 +66,7 @@ API keys and account tokens are encrypted with Windows data protection for your 
 | You connect an account | requests to that account | Google or GitHub |
 | You set up the phone | encrypted text | your own Cloudflare account |
 
-Money: ITACHI itself costs nothing and buys nothing. If you enter a key of a paid service, that service charges you for use. ITACHI can't see the amount, so it limits the number of requests in a day (200 unless you change it).
+Money: ITACHI itself costs nothing and buys nothing. Paid AI services (OpenAI, Anthropic, paid OpenRouter models, and a custom address that isn't on this PC) stay off while the monthly budget in Settings, AI is 0, which is the default. If you set a budget above 0, each paid request is checked against it using your estimated cost per paid request, and that estimate is recorded in Usage; it is an estimate you set, not the service's actual billing, which ITACHI can't see. Gemini and Groq are treated as free-tier — use a key without billing if you want them to stay free — OpenRouter models ending in “:free” and a custom server on this PC are free. ITACHI also limits online requests in a day (200 unless you change it).
 
 ## Games and protected apps
 

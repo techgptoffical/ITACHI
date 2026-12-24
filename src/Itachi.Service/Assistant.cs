@@ -209,10 +209,49 @@ public sealed partial class Assistant(Kernel k)
                 var t = k.Work.Find(i["task"]!); if (t == null) return new(L(g, $"I don't have a task like “{i["task"]}”.", $"“{i["task"]}” jaisa koi task nahi mila.", $"“{i["task"]}” जैसा कोई काम नहीं मिला।")); var to = i.Name == "task.done" ? Status.Done : Status.Doing; var was = t.Status;
                 return await Act("task.write", new { t.Id, to }, to == Status.Done ? $"Mark “{t.Title}” done" : $"Start “{t.Title}”", text, _ => { var n = k.Work.Set(t.Id, to); var next = k.Plan().Outlooks.FirstOrDefault(o => o.Task.Project == t.Project && t.Project != null && o.Task.Actor == Actor.Owner && o.BlockedBy.Length == 0); return Task.FromResult(new Outcome(true, to == Status.Done ? L(g, $"Done: {t.Title}.{(next != null ? $" Next is {next.Task.Title}." : "")}", $"Ho gaya: {t.Title}.{(next != null ? $" Agla: {next.Task.Title}." : "")}", $"हो गया: {t.Title}।{(next != null ? $" अगला: {next.Task.Title}।" : "")}") : L(g, $"Timing {t.Title} from now.", $"{t.Title} shuru.", $"{t.Title} शुरू।"), n.Status == to)); }, g, undo: () => { k.Work.Set(t.Id, was); return Task.FromResult(new Outcome(true, "")); }, c: c);
             }
+            case "deal.confirm":
+            {
+                var d = FindDeal(i["brand"]!, out var why); if (d == null) return new(why, Note(why, "warn"), g, Ok: false);
+                // Accepting a sponsorship is a contract: it always waits for the owner's approval on these exact terms.
+                return await Act("deal.accept", new { deal = d.Id, brand = Brand(d), d.Amount, d.Currency, d.Status }, $"Confirm the {Brand(d)} sponsorship", text,
+                    _ => { var saved = k.Work.ConfirmDeal(d.Id, Origin.Owner); var pay = k.Work.Payments().FirstOrDefault(x => x.Deal == d.Id);
+                        return Task.FromResult(new Outcome(true, $"{Brand(saved)} is confirmed{(pay != null ? $". I expect {Phrase.Money(pay.Amount, pay.Currency)}{(pay.Due is { } due ? $", due {Phrase.Day(due, now)}" : "")}" : "")}.", saved.Certainty == Certainty.Confirmed)); }, g, c: c);
+            }
+            case "deal.link":
+            {
+                var d = FindDeal(i["brand"]!, out var why); if (d == null) return new(why, Note(why, "warn"), g, Ok: false);
+                var v = k.Memory.Entities("video").FirstOrDefault(e => Memory.Norm(e.Name).Contains(Memory.Norm(i["video"]!)) || Memory.Norm(i["video"]!).Contains(Memory.Norm(e.Name)));
+                if (v == null) return Say($"I have no video project called “{i["video"]}”. Plan it first, then I can link {Brand(d)} to it.", "Aisa koi video project nahi hai. Pehle plan kijiye.", "ऐसा कोई वीडियो प्रोजेक्ट नहीं है।");
+                return await Act("deal.write", new { deal = d.Id, brand = Brand(d), video = v.Name }, $"Link {Brand(d)} to “{v.Name}”", text,
+                    _ => { var saved = k.Work.LinkDeal(d.Id, v.Id); return Task.FromResult(new Outcome(true, $"{Brand(saved)} is linked to “{v.Name}”.", saved.Project == v.Id)); }, g, c: c);
+            }
+            case "payment.expect":
+            {
+                var rest = i["rest"] ?? ""; var brand = i["brand"] ?? Regex.Match(rest, @"\bfrom\s+(?<b>.+?)(?:\s+(?:by|due|on)\b.*)?$", RegexOptions.IgnoreCase).Groups["b"].Value;
+                var d = FindDeal(brand, out var why); if (d == null) return new(why, Note(why, "warn"), g, Ok: false);
+                var (amount, currency) = Money(rest); if (amount == null) return Say("How much, and in what currency? For example: “expect 40000 INR from Acme by 10 January”.", "Kitna aur kis currency mein?", "कितना और किस मुद्रा में?");
+                var due = Date(rest).At;
+                return await Act("payment.write", new { deal = d.Id, brand = Brand(d), amount, currency, due }, $"Expect {Phrase.Money(amount.Value, currency)} from {Brand(d)}", text,
+                    _ => { var pay = k.Work.Expect(d.Id, amount.Value, currency, due); return Task.FromResult(new Outcome(true, $"Noted: {Phrase.Money(pay.Amount, pay.Currency)} from {Brand(d)}{(pay.Due is { } x ? $", due {Phrase.Day(x, now)}" : "")}.", k.Work.Payments().Any(x => x.Id == pay.Id))); }, g, c: c);
+            }
+            case "payment.received":
+            {
+                var d = FindDeal(i["brand"]!, out var why); if (d == null) return new(why, Note(why, "warn"), g, Ok: false);
+                var evidence = (i["evidence"] ?? "").Trim(' ', ',', '.');
+                var (amount, _) = Money(evidence);
+                // The amount alone is not proof. Something checkable must remain: a bank mail, a statement line, a reference.
+                var proof = Regex.Replace(evidence, @"[\d,]+(\.\d+)?\s*(inr|usd|eur|gbp|pkr|rs\.?|rupees?|dollars?|₹|\$|€|£)?", "", RegexOptions.IgnoreCase).Trim(' ', ',', '.');
+                if (proof.Length < 3) return Say($"I only mark {Brand(d)} received with proof. Tell me the evidence, such as “{Brand(d)} paid, bank mail 12 December”.", "Proof ke bina received nahi mark karunga. Bank mail ya reference bataiye.", "सबूत के बिना प्राप्त नहीं दर्ज करूँगा।");
+                var pay = k.Work.Payments().Where(x => x.Deal == d.Id && (amount == null || Math.Abs(x.Amount - amount.Value) < .01)).OrderBy(x => x.Due).FirstOrDefault();
+                if (pay == null) return Say($"I have no expected payment from {Brand(d)}{(amount != null ? $" of {Phrase.Money(amount.Value, d.Currency)}" : "")} to mark received.", "Aisi koi expected payment record mein nahi hai.", "ऐसा कोई अपेक्षित भुगतान दर्ज नहीं है।");
+                return await Act("payment.write", new { payment = pay.Id, brand = Brand(d), pay.Amount, pay.Currency, evidence }, $"Mark {Brand(d)}'s {Phrase.Money(pay.Amount, pay.Currency)} received", text,
+                    _ => { var done = k.Work.Received(pay.Id, evidence); return Task.FromResult(new Outcome(true, $"Marked received: {Phrase.Money(done.Amount, done.Currency)} from {Brand(d)}, evidence “{evidence}”.", done.Status == "received")); }, g, c: c);
+            }
             case "deals":
             {
                 var d = k.Work.Deals(); if (d.Count == 0) return Say("No sponsorships are recorded yet.", "Abhi koi sponsorship record nahi hai.", "अभी कोई स्पॉन्सरशिप दर्ज नहीं है।");
-                return new($"{d.Count} active. {Phrase.List(d.Take(3).Select(x => $"{Brand(x)} is {(x.Certainty == Certainty.Confirmed ? x.Status : "unconfirmed")}{(x.Deadline is { } l ? $", due {Phrase.Day(l, now)}" : "")}"))}.", new("notice", [new Agenda([.. d.Take(5).Select(x => new AgendaItem(Brand(x), x.Deadline is { } l ? Phrase.Day(l, now) : null, (x.Certainty == Certainty.Confirmed ? "" : "Unconfirmed. ") + string.Join(", ", x.Deliverables), x.Deadline < now ? "warn" : "normal"))], "Sponsorships")], null, 16));
+                var un = d.Where(x => x.Certainty != Certainty.Confirmed).ToList();
+                return new($"{d.Count} active{(un.Count > 0 ? $", {un.Count} unconfirmed — say “confirm the {Brand(un[0])} deal” to confirm" : "")}. {Phrase.List(d.Take(3).Select(x => $"{Brand(x)} is {(x.Certainty == Certainty.Confirmed ? x.Status : "unconfirmed")}{(x.Deadline is { } l ? $", due {Phrase.Day(l, now)}" : "")}"))}.", new("notice", [new Agenda([.. d.Take(5).Select(x => new AgendaItem(Brand(x), x.Deadline is { } l ? Phrase.Day(l, now) : null, (x.Certainty == Certainty.Confirmed ? "" : "Unconfirmed. ") + string.Join(", ", x.Deliverables), x.Deadline < now ? "warn" : "normal"))], "Sponsorships")], null, 16));
             }
             case "payments":
             {
@@ -292,10 +331,42 @@ public sealed partial class Assistant(Kernel k)
     }
 
     string Brand(Deal d) => k.Memory.ById(d.Brand)?.Name ?? "a sponsor";
+    /// <summary>
+    /// The next upload slot: after the latest published or already-scheduled upload, plus the cadence.
+    /// The owner's cadence.days always wins; the rhythm learned from YouTube is only the default until they set one.
+    /// </summary>
+    internal double Cadence()
+    {
+        if (k.Settings.Get("cadence.days") is { Length: > 0 }) return Math.Clamp(k.Settings.Number("cadence.days", 3), 1, 30);
+        var learned = k.Memory.Search("upload rhythm").Select(f => Regex.Match(f.Fact.Value, @"every\s+([\d.]+)\s+days")).FirstOrDefault(m => m.Success);
+        return learned != null && double.TryParse(learned.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture, out var days) ? Math.Clamp(days, 1, 30) : 3;
+    }
     DateTimeOffset Next(DateTimeOffset now)
     {
-        var last = k.Work.All(false).Where(t => t.Stage == "published" && t.Status != Status.Dropped && t.Due != null).Select(t => t.Due!.Value).DefaultIfEmpty(now).Max(); var d = (last < now ? now : last).AddDays(k.Settings.Number("cadence.days", 3)).LocalDateTime.Date + Routine.From(k.Settings).End.ToTimeSpan();
+        var last = k.Work.All(false).Where(t => t.Stage is "published" or "scheduled" && t.Status != Status.Dropped && t.Due != null).Select(t => t.Due!.Value).ToList();
+        var slot = last.Count == 0 ? now.AddDays(Cadence()) : last.Max().AddDays(Cadence());
+        if (slot < now.AddDays(1)) slot = now.AddDays(1); // rhythm already missed: soon, not a full cadence from today
+        var d = slot.LocalDateTime.Date + Routine.From(k.Settings).End.ToTimeSpan();
         return new(d, TimeZoneInfo.Local.GetUtcOffset(d));
+    }
+
+    /// <summary>One deal by brand words, or a plain reason why not. Several deals for one brand are never guessed between.</summary>
+    Deal? FindDeal(string words, out string why)
+    {
+        var want = Memory.Norm(words); var hits = k.Work.Deals(false).Where(d => d.Status is not ("closed" or "declined") && (Memory.Norm(Brand(d)).Contains(want) || want.Contains(Memory.Norm(Brand(d))))).ToList();
+        if (hits.Count > 1 && Gmail.Numbers(words).FirstOrDefault() is > 0 and var sum) hits = hits.Where(d => d.Amount is { } a && Math.Abs(a - sum) < .01).ToList();
+        why = hits.Count == 0 ? $"I have no sponsorship recorded for “{words}”."
+            : hits.Count > 1 ? $"{Brand(hits[0])} has {hits.Count} deals: {Phrase.List(hits.Select(x => $"{x.Status}{(x.Amount is { } a ? $" {Phrase.Money(a, x.Currency)}" : "")}{(x.Deadline is { } l ? $" due {Phrase.Day(l, k.Clock.Now)}" : "")}"))}. Which one — give me the amount or deadline." : "";
+        return hits.Count == 1 ? hits[0] : null;
+    }
+    static (double? Amount, string Currency) Money(string text)
+    {
+        var amount = Gmail.Numbers(text).FirstOrDefault();
+        var currency = text.Contains('$') || Regex.IsMatch(text, @"\b(usd|dollars?)\b", RegexOptions.IgnoreCase) ? "USD"
+            : text.Contains('€') || Regex.IsMatch(text, @"\b(eur|euros?)\b", RegexOptions.IgnoreCase) ? "EUR"
+            : text.Contains('£') || Regex.IsMatch(text, @"\b(gbp|pounds?)\b", RegexOptions.IgnoreCase) ? "GBP"
+            : Regex.IsMatch(text, @"\bpkr\b", RegexOptions.IgnoreCase) ? "PKR" : "INR";
+        return (amount > 0 ? amount : null, currency);
     }
 
     /// <summary>"Can I take this on?" answered by planning it, not by optimism.</summary>

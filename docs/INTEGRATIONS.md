@@ -29,11 +29,13 @@ While the app stays in "Testing", Google ends the sign-in after 7 days. Choosing
 
 | Account | ITACHI may | ITACHI can't |
 |---|---|---|
-| Gmail | read mail, recognise sponsorships and deadlines; write drafts if you turn that on | send, delete, or change mail |
+| Gmail | read mail, recognise sponsorships and deadlines as unconfirmed records; write drafts if you turn that on | send, delete, or change mail; confirm a deal or record a payment from mail alone |
 | Calendar | read events and plan around them | change events |
 | Drive | find files by name | read the contents |
-| Sheets | keep one sponsorship sheet that it created; off until you turn it on | see your other sheets |
-| YouTube | read your channel's public figures and uploads | upload, edit or comment |
+| Sheets | keep one sponsorship sheet that it created, including expected-payment columns, clearing stale rows and reading it back; off until you turn it on | see your other sheets |
+| YouTube | read your channel's public figures and uploads, mark matched videos published, and learn your upload rhythm as the default cadence until you set one | upload, edit or comment |
+
+Sponsorship mail only ever proposes a deal. Say "confirm the Acme deal" and approve the exact terms, and ITACHI records one expected payment; "expect 40000 INR from Acme by 10 January" sets its terms, and "Acme paid, bank mail 12 December" marks it received — never without evidence you gave. A brand can have several deals at once, and every status or amount change is kept in the deal's history.
 
 ## GitHub (1 minute)
 

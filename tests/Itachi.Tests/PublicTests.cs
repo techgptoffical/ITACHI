@@ -63,7 +63,7 @@ public sealed class PublicTests : IDisposable
 
     [Fact] public async Task Private_work_goes_online_only_when_the_owner_said_so()
     {
-        Set("cloud.provider", "openai"); k.Secrets.Set("ai.openai", "x"); Set("cloud.model.openai", "m"); Assert.True(k.Cortex.Available()); Assert.False(k.Cortex.Available(true)); Assert.True(CloudMind.Away(k.Settings));
+        Set("cloud.provider", "openai"); k.Secrets.Set("ai.openai", "x"); Set("cloud.model.openai", "m"); Set("budget.month", "100"); // paid, so it needs a budget before it is available at all Assert.True(k.Cortex.Available()); Assert.False(k.Cortex.Available(true)); Assert.True(CloudMind.Away(k.Settings));
         await Assert.ThrowsAsync<InvalidOperationException>(() => k.Cortex.Think("s", [("user", "q")], [], false, true, null, default)); Set("cloud.private", "true"); Assert.True(k.Cortex.Available(true)); Assert.False(CloudMind.Away(k.Settings));
         Set("cloud.private", "false"); Set("cloud.provider", "custom"); Assert.True(k.Cortex.Available(true)); Assert.False(CloudMind.Away(k.Settings)); // a server on this PC
         Set("cloud.url", "https://example.com/v1"); Assert.False(k.Cortex.Available(true)); Assert.True(CloudMind.Away(k.Settings));

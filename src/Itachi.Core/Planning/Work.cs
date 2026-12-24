@@ -12,6 +12,7 @@ public sealed record WorkTask(string Id, string Title, string? Project, string S
 }
 public sealed record Deal(string Id, string Brand, string? Project, string Status, string[] Deliverables, DateTimeOffset? Deadline, double? Amount, string? Currency, Certainty Certainty, string Source, DateTimeOffset Updated, DateTimeOffset? LastInbound, DateTimeOffset? LastOutbound);
 public sealed record Payment(string Id, string Deal, string Status, double Amount, string Currency, DateTimeOffset? Due, string? Evidence);
+public sealed record DealHistory(long Id, string Deal, DateTimeOffset At, string Status, Certainty Certainty, double? Amount, string? Currency, string Source, string Note);
 
 /// <summary>The content pipeline. Default minutes are only a first guess; they give way to the owner's measured times.</summary>
 public static class Pipeline
@@ -100,22 +101,25 @@ public sealed class Work(Db db, EventLog events, Memory memory, IClock clock)
         var made = new List<WorkTask>();
         db.Tx(() =>
         {
-            string? script = null, edit = null, approval = null;
+            string? script = null, edit = null, approval = null, scheduled = null, published = null;
             var first = Array.FindIndex(Pipeline.Stages, s => s.Stage == from);
             foreach (var (stage, verb, _, actor) in Pipeline.Stages.Skip(Math.Max(0, first)))
             {
                 if (stage == "approval" && !sponsored) continue;
-                if (stage is "published" or "analysis") continue;
                 string[] needs = stage switch
                 {
                     "thumbnail" or "seo" => script != null ? [script] : [], // these can run beside the edit
                     "approval" => [edit!],
                     "scheduled" => [.. made.Where(m => m.Stage is "thumbnail" or "seo").Select(m => m.Id).Append(approval ?? edit).OfType<string>()],
+                    "published" => [.. new[] { scheduled ?? approval ?? edit ?? made.LastOrDefault()?.Id }.OfType<string>()],
+                    "analysis" => [.. new[] { published }.OfType<string>()],
                     _ => made.Count > 0 ? [made[^1].Id] : [],
                 };
-                var t = Add($"{verb} “{title}”", stage, video.Id, due: stage == "scheduled" ? upload : null, hard: sponsored && stage == "scheduled", weight: sponsored ? 4 : 3, actor: actor, certainty: certainty, source: source, needs: needs);
+                // Published is due on the upload date; performance is reviewed two days later, once there is something to see.
+                var due = stage is "scheduled" or "published" ? upload : stage == "analysis" ? upload?.AddDays(2) : null;
+                var t = Add($"{verb} “{title}”", stage, video.Id, due: due, hard: sponsored && stage is "scheduled" or "published", weight: sponsored ? 4 : 3, actor: actor, certainty: certainty, source: source, needs: needs);
                 made.Add(t);
-                if (stage == "script") script = t.Id; else if (stage == "editing") edit = t.Id; else if (stage == "approval") approval = t.Id;
+                if (stage == "script") script = t.Id; else if (stage == "editing") edit = t.Id; else if (stage == "approval") approval = t.Id; else if (stage == "scheduled") scheduled = t.Id; else if (stage == "published") published = t.Id;
             }
         });
         return (video, made);
@@ -124,35 +128,136 @@ public sealed class Work(Db db, EventLog events, Memory memory, IClock clock)
     static Deal MapDeal(Row r) => new(r.Str("id"), r.Str("brand"), r.StrN("project"), r.Str("status"), Json.Read<string[]>(r.Str("deliverables")), r.TimeN("deadline"), r.NumN("amount"), r.StrN("currency"), r.Enum<Certainty>("certainty"), r.Str("source"), r.Time("updated"), r.TimeN("last_inbound"), r.TimeN("last_outbound"));
     public List<Deal> Deals(bool active = true) => db.Query($"SELECT * FROM deals {(active ? "WHERE status NOT IN ('closed','declined')" : "")} ORDER BY deadline IS NULL, deadline", null, MapDeal);
 
-    /// <summary>Records what a message says about a sponsorship. It stays "proposed" until the owner confirms it.</summary>
+    void Note(Deal d, string source, string note) =>
+        db.Exec("INSERT INTO deal_history(deal,at,status,certainty,amount,currency,source,note) VALUES($Id,$now,$Status,$Certainty,$Amount,$Currency,$source,$note)",
+            new { d.Id, now = clock.Now, d.Status, d.Certainty, d.Amount, d.Currency, source, note });
+    public List<DealHistory> History(string deal) => db.Query("SELECT * FROM deal_history WHERE deal=$deal ORDER BY at, id", new { deal },
+        r => new DealHistory(r.Int("id"), r.Str("deal"), r.Time("at"), r.Str("status"), r.Enum<Certainty>("certainty"), r.NumN("amount"), r.StrN("currency"), r.Str("source"), r.Str("note")));
+    Deal ById(string id) => db.Query("SELECT * FROM deals WHERE id=$id", new { id }, MapDeal).FirstOrDefault() ?? throw new KeyNotFoundException("No such sponsorship.");
+
+    /// <summary>
+    /// Records what a message or the owner says about a sponsorship. Mail stays "proposed" until the owner confirms it.
+    /// A brand may have several deals at once: an update joins an existing deal only when it plainly is that deal
+    /// (same source message, or a matching deadline or amount, or the brand's only deal with nothing contradicting it).
+    /// A different amount on a different deadline is a different deal, never an overwrite.
+    /// </summary>
     public Deal SaveDeal(string brand, string status, string[] deliverables, DateTimeOffset? deadline, double? amount, string? currency, Certainty certainty, string source, DateTimeOffset? inbound = null)
     {
         var b = memory.Entity("sponsor", brand); var now = clock.Now;
-        var cur = Deals().FirstOrDefault(d => d.Brand == b.Id);
-        var id = cur?.Id ?? Ids.New("dea");
+        var mine = Deals(false).Where(d => d.Brand == b.Id && d.Status is not ("closed" or "declined")).ToList();
+        bool SameDay(Deal d) => d.Deadline is { } x && deadline is { } y && Math.Abs((x - y).TotalHours) <= 12;
+        bool SameSum(Deal d) => d.Amount is { } x && amount is { } y && Math.Abs(x - y) < .01 && (currency == null || d.Currency == null || d.Currency == currency);
+        bool Clashes(Deal d) => d.Amount is { } x && amount is { } y && Math.Abs(x - y) >= .01 && d.Deadline is { } u && deadline is { } v && Math.Abs((u - v).TotalHours) > 12;
+        var cur = mine.FirstOrDefault(d => d.Source == source && source.StartsWith("gmail:"))
+            ?? mine.FirstOrDefault(d => SameDay(d) && SameSum(d)) ?? mine.FirstOrDefault(SameDay) ?? mine.FirstOrDefault(SameSum)
+            ?? (mine.Count == 1 && !Clashes(mine[0]) ? mine[0] : null);
+        Deal saved;
         if (cur == null)
+        {
+            var id = Ids.New("dea");
             db.Exec("INSERT INTO deals VALUES($id,$brand,NULL,$status,$dl,$deadline,$amount,$currency,$certainty,$source,$now,$now,$inbound,NULL)", new { id, brand = b.Id, status, dl = Json.Write(deliverables), deadline, amount, currency, certainty, source, now, inbound });
+            saved = ById(id); Note(saved, source, "recorded");
+        }
         else
         {
             if (cur.Deadline is { } was && deadline is { } want && Math.Abs((was - want).TotalHours) > 12)
-                events.Publish("deal.deadline-changed", new { id, brand = b.Name, was, now = want, source }, Origin.External, source);
-            db.Exec("UPDATE deals SET status=$status, deliverables=CASE WHEN $dl='[]' THEN deliverables ELSE $dl END, deadline=COALESCE($deadline,deadline), amount=COALESCE($amount,amount), currency=COALESCE($currency,currency), certainty=CASE WHEN $deadline IS NOT NULL AND $deadline<>deadline THEN $certainty ELSE certainty END, source=$source, updated=$now, last_inbound=COALESCE($inbound,last_inbound) WHERE id=$id",
-                new { id, status, dl = Json.Write(deliverables), deadline, amount, currency, certainty, source, now, inbound });
+                events.Publish("deal.deadline-changed", new { cur.Id, brand = b.Name, was, now = want, source }, Origin.External, source);
+            // A confirmed deal is never silently un-confirmed by mail, except that a moved deadline needs checking again.
+            var sure = certainty == Certainty.Confirmed ? Certainty.Confirmed
+                : cur.Certainty == Certainty.Confirmed && deadline is { } nd && cur.Deadline is { } od && Math.Abs((nd - od).TotalHours) > 12 ? Certainty.Proposed : cur.Certainty;
+            db.Exec("UPDATE deals SET status=$status, deliverables=CASE WHEN $dl='[]' THEN deliverables ELSE $dl END, deadline=COALESCE($deadline,deadline), amount=COALESCE($amount,amount), currency=COALESCE($currency,currency), certainty=$sure, source=$source, updated=$now, last_inbound=COALESCE($inbound,last_inbound) WHERE id=$id",
+                new { id = cur.Id, status, dl = Json.Write(deliverables), deadline, amount, currency, sure, source, now, inbound });
+            saved = ById(cur.Id);
+            if (saved.Status != cur.Status || saved.Certainty != cur.Certainty || saved.Amount != cur.Amount || saved.Currency != cur.Currency || saved.Deadline != cur.Deadline)
+                Note(saved, source, "updated");
         }
-        return db.Query("SELECT * FROM deals WHERE id=$id", new { id }, MapDeal)[0];
+        EnsureExpected(saved);
+        return saved;
     }
 
-    public void LinkDeal(string deal, string video) { db.Exec("UPDATE deals SET project=$video WHERE id=$deal", new { deal, video }); var d = Deals(false).First(x => x.Id == deal); memory.Link(d.Brand, "sponsors", video); }
-    public void Replied(string deal) => db.Exec("UPDATE deals SET last_outbound=$now WHERE id=$deal", new { deal, now = clock.Now });
-    public void ConfirmDeal(string deal, Origin by) { if (by != Origin.Owner) throw new UnauthorizedAccessException("Only the owner can confirm a sponsorship."); db.Exec("UPDATE deals SET certainty='confirmed', status='active', updated=$now WHERE id=$deal", new { deal, now = clock.Now }); }
+    /// <summary>
+    /// A confirmed deal at an agreed stage with a known amount is money owed: one expected payment, created once.
+    /// Proposed (mail-derived) deals never create one. The due date defaults to the deal deadline until the owner
+    /// records the real payment date, so an unpaid deal still surfaces as overdue instead of vanishing.
+    /// </summary>
+    Payment? EnsureExpected(Deal d)
+    {
+        if (d.Certainty != Certainty.Confirmed || d.Status is not ("agreed" or "active" or "approved" or "payment") || d.Amount is not > 0 || string.IsNullOrWhiteSpace(d.Currency)) return null;
+        return Payments(false).FirstOrDefault(p => p.Deal == d.Id) ?? Expect(d.Id, d.Amount.Value, d.Currency, d.Deadline);
+    }
 
+    public Deal LinkDeal(string deal, string video)
+    {
+        var d = ById(deal); var v = memory.ById(video) ?? throw new KeyNotFoundException("No such video project.");
+        db.Exec("UPDATE deals SET project=$video, updated=$now WHERE id=$deal", new { deal, video, now = clock.Now });
+        memory.Link(d.Brand, "sponsors", video); var saved = ById(deal); Note(saved, "owner", $"linked to “{v.Name}”"); return saved;
+    }
+    public void Replied(string deal) => db.Exec("UPDATE deals SET last_outbound=$now WHERE id=$deal", new { deal, now = clock.Now });
+
+    /// <summary>Only the owner confirms a sponsorship. Confirming also creates the expected payment, once.</summary>
+    public Deal ConfirmDeal(string deal, Origin by)
+    {
+        if (by != Origin.Owner) throw new UnauthorizedAccessException("Only the owner can confirm a sponsorship.");
+        var d = ById(deal); var status = d.Status is "approved" or "payment" or "revision" ? d.Status : "active";
+        db.Exec("UPDATE deals SET certainty='confirmed', status=$status, updated=$now WHERE id=$deal", new { deal, status, now = clock.Now });
+        var saved = ById(deal); Note(saved, "owner", "confirmed by the owner"); EnsureExpected(saved); return saved;
+    }
+
+    /// <summary>
+    /// One open expected payment per deal: recording it again updates the terms instead of duplicating it,
+    /// so re-syncs and repeats are safe. A received payment is never reopened by this.
+    /// </summary>
     public Payment Expect(string deal, double amount, string currency, DateTimeOffset? due, string status = "expected")
     {
+        _ = ById(deal);
+        if (amount <= 0) throw new ArgumentException("An expected payment needs an amount above zero.");
+        if (currency is not { Length: 3 }) throw new ArgumentException("An expected payment needs a three-letter currency, such as INR or USD.");
+        currency = currency.ToUpperInvariant();
+        var open = Payments().FirstOrDefault(p => p.Deal == deal);
+        if (open != null)
+        {
+            db.Exec("UPDATE payments SET amount=$amount, currency=$currency, due=COALESCE($due,due), status=$status, updated=$now WHERE id=$id", new { id = open.Id, amount, currency, due, status, now = clock.Now });
+            return Payments(false).First(p => p.Id == open.Id);
+        }
         var p = new Payment(Ids.New("pay"), deal, status, amount, currency, due, null);
         db.Exec("INSERT INTO payments VALUES($Id,$Deal,$Status,$Amount,$Currency,$Due,NULL,$now,$now)", new { p.Id, p.Deal, p.Status, p.Amount, p.Currency, p.Due, now = clock.Now });
+        Note(ById(deal), "owner", $"expected {amount} {currency}");
         return p;
     }
-    /// <summary>The database itself refuses "received" without evidence.</summary>
-    public void Received(string payment, string evidence) => db.Exec("UPDATE payments SET status='received', evidence=$evidence, updated=$now WHERE id=$payment", new { payment, evidence = string.IsNullOrWhiteSpace(evidence) ? null : evidence, now = clock.Now });
+
+    /// <summary>Received only with evidence. The database itself refuses "received" without it, and so does this.</summary>
+    public Payment Received(string payment, string evidence)
+    {
+        if (string.IsNullOrWhiteSpace(evidence)) throw new ArgumentException("I only mark a payment received with proof. Tell me the evidence, such as the bank mail or statement line.");
+        var p = Payments(false).FirstOrDefault(x => x.Id == payment) ?? throw new KeyNotFoundException("No such payment.");
+        db.Exec("UPDATE payments SET status='received', evidence=$evidence, updated=$now WHERE id=$payment", new { payment, evidence = evidence.Trim(), now = clock.Now });
+        Note(ById(p.Deal), "owner", $"payment received: {evidence.Trim()}");
+        return Payments(false).First(x => x.Id == payment);
+    }
     public List<Payment> Payments(bool open = true) => db.Query($"SELECT * FROM payments {(open ? "WHERE status<>'received'" : "")} ORDER BY due", null, r => new Payment(r.Str("id"), r.Str("deal"), r.Str("status"), r.Num("amount"), r.Str("currency"), r.TimeN("due"), r.StrN("evidence")));
+
+    /// <summary>
+    /// Seeing the video live is the proof it was published: finish the scheduled and published tasks, record the real
+    /// publish date, and make sure the analysis task exists two days later. Safe to run on every sync.
+    /// </summary>
+    public void MarkPublished(string project, DateTimeOffset at)
+    {
+        var mine = All(false).Where(t => t.Project == project && t.Status != Status.Dropped).ToList();
+        foreach (var t in mine.Where(t => t.Stage == "scheduled" && t.Open)) Set(t.Id, Status.Done);
+        var pub = mine.FirstOrDefault(t => t.Stage == "published");
+        if (pub == null)
+        {
+            var name = memory.ById(project)?.Name ?? "the video";
+            pub = Add($"Publish “{name}”", "published", project, due: at, actor: Actor.Owner, certainty: Certainty.Confirmed, source: "youtube");
+        }
+        else if (pub.Due != at) Move(pub.Id, at);
+        if (pub.Open) Set(pub.Id, Status.Done);
+        var analysis = mine.FirstOrDefault(t => t.Stage == "analysis");
+        if (analysis is { Open: true } && analysis.Due != at.AddDays(2)) Move(analysis.Id, at.AddDays(2));
+        if (analysis == null)
+        {
+            var name = memory.ById(project)?.Name ?? "the video";
+            Add($"Review performance of “{name}”", "analysis", project, due: at.AddDays(2), actor: Actor.Itachi, certainty: Certainty.Confirmed, source: "youtube", needs: pub.Id);
+        }
+    }
 }

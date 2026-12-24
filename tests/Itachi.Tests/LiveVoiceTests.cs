@@ -46,6 +46,7 @@ public class LiveVoiceTests : IDisposable
 
     [Fact] public async Task It_connects_with_the_documented_setup_and_streams_microphone_audio()
     {
+        k.Settings.Set("cloud.private", "true", Origin.Owner); // task_add is a private tool; it is offered only when the owner trusts the cloud with private things
         await v.Listen(); Assert.Equal("gemini-live", v.Provider); Assert.Equal("test-key", g.Key); var s = g.Got[0].GetProperty("setup"); Assert.Equal("models/gemini-4-live", s.Str("model")); Assert.Equal("AUDIO", s.GetProperty("generationConfig").GetProperty("responseModalities")[0].GetString()); Assert.Contains(s.GetProperty("tools")[0].GetProperty("functionDeclarations").EnumerateArray(), f => f.Str("name") == "task_add"); Assert.DoesNotContain("test-key", g.Got[0].GetRawText());
         _mic.Feed(new float[512]); await Until(() => g.Any(m => m.TryGetProperty("realtimeInput", out var r) && r.TryGetProperty("audio", out var a) && a.Str("mimeType") == "audio/pcm;rate=16000" && Convert.FromBase64String(a.Str("data")!).Length == 1024), "audio arrives");
     }
@@ -93,6 +94,7 @@ public class LiveVoiceTests : IDisposable
 
     [Fact] public async Task Tool_requests_go_through_the_guardian_and_the_model_cannot_approve_itself()
     {
+        k.Settings.Set("cloud.private", "true", Origin.Owner);
         g.Script = async (w, _) => await FakeGemini.Send(w, new { toolCall = new { functionCalls = new object[] { new { id = "1", name = "task_add", args = new { title = "Buy a lens" } }, new { id = "2", name = "press", args = new { name = "Publish" } }, new { id = "3", name = "itachi", args = new { sentence = "approve" } } } } });
         await v.Listen(); string? R(string id) { lock (g.Got) return g.Got.Where(m => m.TryGetProperty("toolResponse", out _)).SelectMany(m => m.GetProperty("toolResponse").GetProperty("functionResponses").EnumerateArray()).Where(r => r.Str("id") == id).Select(r => r.GetProperty("response").Str("result")).FirstOrDefault(); }
         await Until(() => R("1") != null && R("2") != null && R("3") != null, "three answers"); Assert.Contains("Added", R("1")); Assert.Contains("approval", R("2")); Assert.Contains("other tools", R("3")); Assert.Single(k.Guardian.Pending()); Assert.Contains(k.Guardian.History(), h => h.Capability == "task.write" && h.Origin == Origin.Model);

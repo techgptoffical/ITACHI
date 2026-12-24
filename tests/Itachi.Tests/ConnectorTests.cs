@@ -14,7 +14,7 @@ namespace Itachi.Tests;
 sealed class FakeGoogle : IDisposable
 {
     readonly HttpListener _l = new(); public readonly string Url; public readonly List<(string Method, string Path, string Body, string? Auth)> Got = []; public readonly Dictionary<string, object> Mail = []; public object Events = new { items = Array.Empty<object>() };
-    public int? Fail; public string FailWith = "{}"; public string Scopes = string.Join(' ', GoogleAccount.Mail, GoogleAccount.Cal, GoogleAccount.DriveMeta, GoogleAccount.OwnFiles, GoogleAccount.Tube); public bool Expired;
+    public JsonElement? Sheet; public int? Fail; public string FailWith = "{}"; public string Scopes = string.Join(' ', GoogleAccount.Mail, GoogleAccount.Cal, GoogleAccount.DriveMeta, GoogleAccount.OwnFiles, GoogleAccount.Tube); public bool Expired;
     public FakeGoogle() { var p = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0); p.Start(); var port = ((IPEndPoint)p.LocalEndpoint).Port; p.Stop(); Url = $"http://localhost:{port}"; _l.Prefixes.Add(Url + "/"); _l.Start(); _ = Task.Run(Run); }
     public int Count(string path) { lock (Got) return Got.Count(g => g.Path.Contains(path)); }
     public static object Letter(string from, string subject, string text, DateTimeOffset at, string thread = "t1") => new { threadId = thread, internalDate = at.ToUnixTimeMilliseconds().ToString(), payload = new { mimeType = "multipart/alternative", headers = new[] { new { name = "From", value = from }, new { name = "To", value = "me@example.com" }, new { name = "Subject", value = subject }, new { name = "Message-ID", value = "<m1@x>" } }, parts = new[] { new { mimeType = "text/plain", body = new { data = Convert.ToBase64String(Encoding.UTF8.GetBytes(text)).Replace('+', '-').Replace('/', '_').TrimEnd('=') } } } } };
@@ -36,6 +36,9 @@ sealed class FakeGoogle : IDisposable
             else if (abs.EndsWith("/playlistItems")) o = new { items = Enumerable.Range(0, 5).Select(i => new { contentDetails = new { videoId = "v" + i } }) };
             else if (abs.EndsWith("/videos")) o = new { items = Enumerable.Range(0, 5).Select(i => new { snippet = new { title = i == 0 ? "Local agents" : "Video " + i, publishedAt = new DateTime(2026, 12, 17, 12, 0, 0, DateTimeKind.Utc).AddDays(-3 * i) }, statistics = new { viewCount = "500" }, status = new { privacyStatus = "public" } }) };
             else if (abs == "/v4/spreadsheets") o = new { spreadsheetId = "s1" };
+            else if (abs.Contains("/values/") && c.Request.HttpMethod == "PUT") { Sheet = Json.Read<JsonElement>(body).GetProperty("values").Clone(); o = new { updatedRows = Sheet.Value.GetArrayLength() }; }
+            else if (abs.Contains(":clear")) o = new { clearedRange = abs };
+            else if (abs.Contains("/values/")) o = new { values = Sheet };
             else if (abs == "/user") o = new { login = "maker" }; else if (abs == "/issues") o = new[] { new { title = "Fix build", html_url = "https://github.com/x/y/issues/1" } };
             o ??= new { }; var b = Encoding.UTF8.GetBytes(Json.Write(o)); c.Response.StatusCode = code; c.Response.OutputStream.Write(b); c.Response.Close();
         }

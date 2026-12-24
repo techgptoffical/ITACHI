@@ -75,7 +75,7 @@ sealed partial class Window_ : Window
 
     async Task Permissions()
     {
-        Put(Row("How much I may do alone", "Observer suggests and never acts. Balanced does what can be undone and asks for the rest. Autonomous also clicks and types in apps you have allowed.", Pick("Autonomy", [("observer", "Observer"), ("balanced", "Balanced"), ("autonomous", "Autonomous")], V("autonomy", "balanced"), Keep("autonomy"))));
+        Put(Row("How much I may do alone", "Observer only suggests: it asks before anything that changes something, even when you ask directly, and you may approve that one action. Balanced does what can be undone, and asks for the rest unless you gave standing permission — including clicking, typing or closing that a model asks for in your words. Autonomous is Balanced, plus it may click, type or close when your own words asked for exactly that.", Pick("Autonomy", [("observer", "Observer"), ("balanced", "Balanced"), ("autonomous", "Autonomous")], V("autonomy", "balanced"), Keep("autonomy"))));
         var caps = await Call("capabilities"); var grants = (await Call("grants")).EnumerateArray().ToList();
         foreach (var (risk, head, about) in new[] { ("reversible", "Can be undone", ""), ("consequential", "Changes something outside", ""), ("irreversible", "Can't be undone", "These always ask, whatever is set above.") })
         {
@@ -116,7 +116,7 @@ sealed partial class Window_ : Window
 
     Task Day()
     {
-        Put(Row("Home from", "Personal time begins.", Field("Home from", V("routine.home", "13:00"), Keep("routine.home"), 90)), Row("Work starts", "The briefing comes at this time, and a note ten minutes earlier.", Field("Work starts", V("routine.start", "15:00"), Keep("routine.start"), 90)), Row("Work ends", "Nothing is planned after this.", Field("Work ends", V("routine.end", "21:00"), Keep("routine.end"), 90)), Row("Upload every", "Days between videos.", Field("Upload every", V("cadence.days", "3"), Keep("cadence.days"), 60)), Row("Topics for ideas", "Separated by commas.", Field("Topics", V("creator.topics", ""), Keep("creator.topics"), 340)));
+        Put(Row("Home from", "Personal time begins.", Field("Home from", V("routine.home", "13:00"), Keep("routine.home"), 90)), Row("Work starts", "The briefing comes at this time, and a note ten minutes earlier.", Field("Work starts", V("routine.start", "15:00"), Keep("routine.start"), 90)), Row("Work ends", "Nothing is planned after this.", Field("Work ends", V("routine.end", "21:00"), Keep("routine.end"), 90)), Row("Your timezone", "Routine times are read in this timezone, for example Asia/Kolkata or Asia/Karachi. Empty uses this PC's time.", Field("Your timezone", V("owner.timezone", ""), Keep("owner.timezone"), 220)), Row("Upload every", "Days between videos. Empty uses the rhythm learned from your channel, or three days.", Field("Upload every", V("cadence.days", ""), Keep("cadence.days"), 60)), Row("Topics for ideas", "Separated by commas.", Field("Topics", V("creator.topics", ""), Keep("creator.topics"), 340)));
         Put(Head("Discipline"), Row("When entertainment runs into work time", "Gentle mentions it once. Contextual speaks only when a deadline is at risk. Enforced may also pause and minimise the apps you list.", Pick("Discipline", [("disabled", "Off"), ("gentle", "Gentle"), ("contextual", "Contextual"), ("enforced", "Enforced")], V("discipline", "gentle"), Keep("discipline"))), Row("Apps it may pause", "Only used by Enforced. Nothing is ever closed.", Field("Apps it may pause", V("discipline.apps", ""), Keep("discipline.apps"), 340))); return Task.CompletedTask;
     }
 
@@ -135,8 +135,8 @@ sealed partial class Window_ : Window
 
     async Task Usage()
     {
-        Put(Text("What was sent this month. I can't see what a service charges; its own page shows that. The daily limit is under AI.", 15, Mist)); var u = await Call("usage"); if (u.GetArrayLength() == 0) Put(Text("Nothing has been used this month.", 17, Mist).Gap(t: 24));
-        foreach (var x in u.EnumerateArray()) Put(Row(x.Str("provider")!, $"{x.Num("requests"):N0} requests{(x.Num("unitsIn") > 0 ? $", {x.Num("unitsIn"):N0} in and {x.Num("unitsOut"):N0} out" : "")}", Text(x.Str("provider") == "local" ? "On this PC" : "Online", 16, Mist)));
+        Put(Text($"What was sent this month. I can't see what a service really charges; its own page shows that. Paid requests count your estimated cost against your monthly budget of {V("budget.month", "0")} {V("budget.currency", "INR")}. The limits are under AI.", 15, Mist)); var u = await Call("usage"); if (u.GetArrayLength() == 0) Put(Text("Nothing has been used this month.", 17, Mist).Gap(t: 24));
+        foreach (var x in u.EnumerateArray()) Put(Row(x.Str("provider")!, $"{x.Num("requests"):N0} requests{(x.Num("unitsIn") > 0 ? $", {x.Num("unitsIn"):N0} in and {x.Num("unitsOut"):N0} out" : "")}{(x.Num("cost") > 0 ? $", estimated cost {x.Num("cost"):0.##} {V("budget.currency", "INR")}" : "")}", Text(x.Str("provider") == "local" ? "On this PC" : "Online", 16, Mist)));
         var s = await Call("status"); Put(Head("Right now"), Row("Memory used by the core", null, Text($"{s.Num("memoryMb"):0} MB", 16, Mist)), Row("Local model", s.GetProperty("localModel").Str("suspended") is { } w ? $"Paused because {w}." : null, Text(s.GetProperty("localModel").Bool("running") == true ? "Loaded" : "Asleep", 16, Mist)));
     }
 }

@@ -5,15 +5,19 @@ namespace Itachi.Core.Planning;
 public sealed record Span(DateTimeOffset Start, DateTimeOffset End) { public double Minutes => (End - Start).TotalMinutes; }
 public sealed record Routine(TimeOnly Home, TimeOnly Start, TimeOnly End)
 {
-    public static Routine From(Settings s) => new(s.Time("routine.home", "13:00"), s.Time("routine.start", "15:00"), s.Time("routine.end", "21:00"));
-    public bool Personal(DateTimeOffset t) { var c = TimeOnly.FromDateTime(t.LocalDateTime); return c >= Home && c < Start; }
-    public bool Working(DateTimeOffset t) { var c = TimeOnly.FromDateTime(t.LocalDateTime); return c >= Start && c < End; }
+    /// <summary>The owner's timezone when they set one; null means this PC's local time. Routine hours are read in this zone.</summary>
+    public TimeZoneInfo? Zone { get; init; }
+    public static Routine From(Settings s) => new(s.Time("routine.home", "13:00"), s.Time("routine.start", "15:00"), s.Time("routine.end", "21:00")) { Zone = s.Zone };
+    /// <summary>The moment as the owner sees it on their clock.</summary>
+    public DateTimeOffset Wall(DateTimeOffset t) => Zone is { } z ? TimeZoneInfo.ConvertTime(t, z) : t.ToLocalTime();
+    public bool Personal(DateTimeOffset t) { var c = TimeOnly.FromDateTime(Wall(t).DateTime); return c >= Home && c < Start; }
+    public bool Working(DateTimeOffset t) { var c = TimeOnly.FromDateTime(Wall(t).DateTime); return c >= Start && c < End; }
 }
 
 /// <summary>The owner's real working time: routine hours minus calendar commitments. All scheduling arithmetic happens here.</summary>
 public sealed class WorkTime(Routine routine, IReadOnlyList<Span> busy)
 {
-    static DateTimeOffset At(DateTime day, TimeOnly t) { var d = day.Date + t.ToTimeSpan(); return new(d, TimeZoneInfo.Local.GetUtcOffset(d)); }
+    DateTimeOffset At(DateTime day, TimeOnly t) { var d = day.Date + t.ToTimeSpan(); var z = routine.Zone ?? TimeZoneInfo.Local; return new(d, z.GetUtcOffset(d)); }
 
     public IEnumerable<Span> Day(DateTime day)
     {
@@ -30,7 +34,7 @@ public sealed class WorkTime(Routine routine, IReadOnlyList<Span> busy)
     public IEnumerable<Span> From(DateTimeOffset t)
     {
         for (int i = 0; i < 120; i++)
-            foreach (var s in Day(t.LocalDateTime.Date.AddDays(i)))
+            foreach (var s in Day(routine.Wall(t).Date.AddDays(i)))
                 if (s.End > t) yield return s.Start >= t ? s : new(t, s.End);
     }
 
@@ -40,7 +44,7 @@ public sealed class WorkTime(Routine routine, IReadOnlyList<Span> busy)
     public DateTimeOffset Back(DateTimeOffset by, double minutes)
     {
         for (int i = 0; i < 120; i++)
-            foreach (var s in Day(by.LocalDateTime.Date.AddDays(-i)).Reverse())
+            foreach (var s in Day(routine.Wall(by).Date.AddDays(-i)).Reverse())
             {
                 if (s.Start >= by) continue;
                 var end = s.End < by ? s.End : by;
