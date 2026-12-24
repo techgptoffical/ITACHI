@@ -14,3 +14,16 @@ jobs:
       - name: Build
         shell: bash
         run: for p in src/Itachi.Service src/Itachi.Cli src/Itachi.Control src/Itachi.Spatial tests/Itachi.Tests; do dotnet build "$p" -c Release --nologo -v q || exit 1; done
+      - name: Download small voice models for the installer
+        shell: bash
+        run: bash scripts/get-models.sh small
+      - name: Package Windows installer
+        shell: pwsh
+        run: ./scripts/package.ps1
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ITACHI-Windows-Installer
+          path: dist/release/ITACHI-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 14
