@@ -41,6 +41,13 @@ public sealed partial class App
             case "hud.on": Hud(true); break;
             case "dim": _pit.Dim = !_pit.Dim; break;
             case "review": if (Of("review") is { Leaving: < 0 } c) { c.Dismiss(); Rects(); } else OpenReview(); break;
+            case "settings":
+            {
+                var exe = Path.Combine(AppContext.BaseDirectory, "ItachiSettings.exe");
+                if (!File.Exists(exe)) return "the settings window isn't installed next to ITACHI";
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, "AI") { UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory })?.Dispose(); return "settings opened"; }
+                catch (Exception e) { return "couldn't open settings: " + e.Message; }
+            }
             case "boot": Boot(); break;
             case "talk": if (_online) _ = Send("listen"); else return "the core isn't connected"; break;
             case "type": TypeLine(); break;

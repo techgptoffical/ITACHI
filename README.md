@@ -75,6 +75,7 @@ Without the internet: **Settings, Offline** downloads a voice, speech recognitio
 | `Ctrl+Alt+V` | talk; press again to stop |
 | `Ctrl+Alt+Space` | type (`Ctrl+Alt+I` if another program uses that) |
 | `Ctrl+Alt+H` | open or close the cockpit |
+| `Ctrl+Alt+S` | open ITACHI settings at any time |
 | `Ctrl+Alt+X` | dismiss everything and stop speaking |
 | `Ctrl+Alt+Y` / `N` | yes or no when it asks for permission |
 | `Ctrl+Alt+End` | emergency stop, until you type `resume` |
