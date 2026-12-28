@@ -15,7 +15,7 @@ namespace Itachi.Control;
 
 static class Program
 {
-    [STAThread] static void Main(string[] a) { using var one = new Mutex(true, @"Local\ItachiSettings-" + Peer.Name, out var mine); if (!mine) return; var app = new Application(); app.Run(new Window_(a.FirstOrDefault() ?? "AI")); }
+    [STAThread] static void Main(string[] a) { using var one = new Mutex(true, @"Local\ItachiSettings-" + Peer.Name, out var mine); if (!mine) { Focus.RaiseExisting(); return; } var app = new Application(); app.Run(new Window_(a.FirstOrDefault() ?? "AI")); }
 }
 
 /// <summary>Everything the owner can inspect or change. It runs only while open and holds nothing itself.</summary>

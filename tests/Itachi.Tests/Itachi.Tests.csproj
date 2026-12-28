@@ -6,6 +6,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.*" />
     <ProjectReference Include="..\..\src\Itachi.Core\Itachi.Core.csproj" />
     <ProjectReference Include="..\..\src\Itachi.Service\Itachi.Service.csproj" />
+    <ProjectReference Include="..\..\src\Itachi.Control\Itachi.Control.csproj" />
   </ItemGroup>
   <ItemGroup><Using Include="Xunit" /></ItemGroup>
 </Project>
